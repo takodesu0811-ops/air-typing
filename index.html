@@ -54,7 +54,7 @@ small{opacity:.75;font-size:13px}
   <div id="top">
     <div id="out"></div>
     <div id="bar">
-      <button id="bs">⌫</button><button id="clr">全消し</button><button id="cp">コピー</button><button id="gear">設定</button>
+      <button id="bs">⌫</button><button id="clr">全消し</button><button id="cp">コピー</button><button id="flip">カメラ切替</button><button id="gear">設定</button>
       <span id="fps">-- fps</span><span id="meter">曲げ <i><b id="mb"></b><s id="ms"></s></i></span>
     </div>
   </div>
@@ -138,6 +138,7 @@ $('bs').onclick = () => type('⌫');
 $('clr').onclick = () => { text = ''; render(); };
 $('cp').onclick = async () => { try { await navigator.clipboard.writeText(text); $('cp').textContent = 'コピー済み'; setTimeout(() => $('cp').textContent = 'コピー', 1200); } catch { $('cp').textContent = '失敗'; } };
 $('gear').onclick = () => { $('set').classList.toggle('open'); };
+$('flip').onclick = () => { S.cam = S.cam === 'user' ? 'environment' : 'user'; $('cam').value = S.cam; save(); if (running) startCam(); };
 $('close').onclick = () => $('set').classList.remove('open');
 
 // ---------- feedback ----------
@@ -271,9 +272,11 @@ let landmarker, running = false, mirror = true, stream;
 const msg = t => $('msg').textContent = t;
 async function startCam() {
   stream?.getTracks().forEach(t => t.stop());
-  stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: S.cam, width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 60}}});
+  const v = f => ({audio: false, video: {facingMode: f, width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 60}}});
+  try { stream = await navigator.mediaDevices.getUserMedia(v({exact: S.cam})); }
+  catch { stream = await navigator.mediaDevices.getUserMedia(v(S.cam)); }
   V.srcObject = stream; await V.play();
-  mirror = S.cam === 'user'; V.classList.toggle('mirror', mirror);
+  mirror = (stream.getVideoTracks()[0].getSettings().facingMode || S.cam) !== 'environment'; V.classList.toggle('mirror', mirror);
   T.clear();
 }
 $('go').onclick = async () => {
