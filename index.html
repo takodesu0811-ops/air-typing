@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>空中タイピング</title>
+<meta name="claude:search" content="スマホのカメラで手を映し、画面の仮想キーボードを空中で押して文字を入力する試作ページ。指を軽く曲げる、つまむ、止めるの3つの押し方を選べる。エアタイピング、ハンドトラッキング入力。">
+<style>
+:root{--bg:#0b1726;--ink:#f2f6fb;--sky:#4fb3e8;--acc:#ff7a1a;--key:rgba(10,24,40,.55)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 "Hiragino Sans","Noto Sans JP",system-ui,sans-serif;overflow:hidden;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+#stage{position:fixed;inset:0}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+video.mirror,canvas.mirror{transform:scaleX(-1)}
+#top{position:absolute;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;background:linear-gradient(rgba(11,23,38,.9),rgba(11,23,38,.6));z-index:3}
+#out{min-height:2.6em;max-height:5.2em;overflow:auto;font-size:20px;line-height:1.3;word-break:break-all;background:rgba(255,255,255,.08);border-radius:10px;padding:6px 10px}
+#out::after{content:"";display:inline-block;width:2px;height:1.1em;background:var(--acc);vertical-align:-3px;animation:b 1s steps(1) infinite}
+@keyframes b{50%{opacity:0}}
+#bar{display:flex;gap:8px;align-items:center;margin-top:6px;font-size:13px;flex-wrap:wrap}
+#bar span{opacity:.8}
+button,select{font:inherit;font-size:14px;color:var(--ink);background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.25);border-radius:8px;min-height:36px;padding:0 10px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc)}
+#kb{position:absolute;left:2%;right:2%;bottom:calc(env(safe-area-inset-bottom) + 3%);height:var(--kh,52%);display:flex;flex-direction:column;gap:1%;z-index:2;pointer-events:none}
+.row{flex:1;display:flex;gap:1%;justify-content:center}
+.k{flex:1;display:grid;place-items:center;background:var(--key);border:1.5px solid rgba(255,255,255,.35);border-radius:10px;font-size:clamp(16px,4.5vw,28px);font-weight:600;transition:background .08s,transform .08s}
+.k.w2{flex:2}.k.w5{flex:5}
+.k.hov{background:rgba(79,179,232,.55);border-color:var(--sky)}
+.k.hit{background:var(--acc);border-color:#fff;transform:scale(.92)}
+#ov{position:absolute;inset:0;z-index:4}
+#start{position:absolute;inset:0;z-index:5;display:grid;place-items:center;background:var(--bg);padding:24px;overflow:auto}
+#start div{max-width:520px}
+#start h1{font-size:36px;line-height:1.1;margin:0 0 12px;color:var(--sky)}
+#start p,#start li{font-size:16px}
+#start ol{padding-left:1.3em}
+#go{background:var(--acc);border:0;font-size:18px;font-weight:700;min-height:52px;width:100%;margin-top:12px}
+#msg{color:#ffb38a;min-height:1.5em}
+#set{position:absolute;right:10px;top:calc(env(safe-area-inset-top) + 120px);z-index:6;background:rgba(11,23,38,.95);border:1px solid rgba(255,255,255,.2);border-radius:12px;padding:12px;width:min(320px,92vw);display:none}
+#set.open{display:block}
+#set label{display:block;margin:8px 0 2px;font-size:14px}
+#set input[type=range]{width:100%;height:32px}
+#set select{width:100%}
+small{opacity:.75;font-size:13px}
+#meter{display:flex;gap:6px;align-items:center}
+#meter i{display:block;width:60px;height:8px;background:rgba(255,255,255,.2);border-radius:4px;overflow:hidden;position:relative}
+#meter b{position:absolute;inset:0 auto 0 0;background:var(--sky)}
+#meter s{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--acc)}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="v" playsinline muted></video>
+  <canvas id="c"></canvas>
+  <div id="kb"></div>
+  <div id="top">
+    <div id="out"></div>
+    <div id="bar">
+      <button id="bs">⌫</button><button id="clr">全消し</button><button id="cp">コピー</button><button id="gear">設定</button>
+      <span id="fps">-- fps</span><span id="meter">曲げ <i><b id="mb"></b><s id="ms"></s></i></span>
+    </div>
+  </div>
+  <div id="set">
+    <label for="mode">押し方</label>
+    <select id="mode">
+      <option value="tap">タップ(指をクッと曲げる)</option>
+      <option value="pinch">つまむ(親指と人差し指をくっつける)</option>
+      <option value="dwell">止める(キーの上で0.6秒)</option>
+    </select>
+    <label for="fing">使う指</label>
+    <select id="fing"><option value="1">人差し指だけ</option><option value="4">親指以外の4本</option></select>
+    <label for="sens">感度(タップ)</label><input id="sens" type="range" min="1" max="10" value="5">
+    <label for="gain">指の動きの拡大</label><input id="gain" type="range" min="10" max="25" value="14">
+    <label for="kh">キーボードの高さ</label><input id="kh" type="range" min="35" max="75" value="52">
+    <label for="cam">カメラ</label>
+    <select id="cam"><option value="user">前カメラ(手を空中に)</option><option value="environment">後ろカメラ(机の上の手を撮る)</option></select>
+    <p><button id="close">閉じる</button></p>
+    <small>設定はこのスマホに保存されます。</small>
+  </div>
+  <div id="start"><div>
+    <h1>空中タイピング</h1>
+    <p>カメラに手を映して、画面のキーボードを空中で押す試作です。カメラ映像はスマホの中だけで処理され、どこにも送られません。</p>
+    <ol>
+      <li>スマホを立てかけて、手全体が映る距離(30〜50cm)にします。</li>
+      <li>人差し指の先の丸いカーソルを、押したいキーに合わせます。</li>
+      <li>指先を下に「クッ」と小さく曲げると入力されます。うまくいかないときは「設定」で押し方を「つまむ」か「止める」に。</li>
+    </ol>
+    <p id="msg"></p>
+    <button id="go">カメラを起動して始める</button>
+    <p><small>明るい場所ほど安定します。初回はAIモデルの読み込みに数秒かかります。</small></p>
+  </div></div>
+</div>
+
+<script type="module">
+{
+const $ = id => document.getElementById(id);
+const V = $('v'), C = $('c'), g = C.getContext('2d'), KB = $('kb'), OUT = $('out');
+
+// ---------- settings ----------
+const S = {mode:'tap', fing:'1', sens:5, gain:14, kh:52, cam:'user'};
+try { Object.assign(S, JSON.parse(localStorage.getItem('airtype') || '{}')); } catch {}
+const save = () => { try { localStorage.setItem('airtype', JSON.stringify(S)); } catch {} };
+for (const k of Object.keys(S)) {
+  const el = $(k); el.value = S[k];
+  el.addEventListener('input', () => { S[k] = el.type === 'range' ? +el.value : el.value; save(); apply(k); });
+}
+function apply(k) {
+  KB.style.setProperty('--kh', S.kh + '%');
+  if (k === 'kh') requestAnimationFrame(layout);
+  if (k === 'cam' && running) startCam();
+}
+apply();
+
+// ---------- keyboard ----------
+const ROWS = [
+  '1234567890'.split(''),
+  'qwertyuiop'.split(''),
+  'asdfghjkl-'.split(''),
+  ['z','x','c','v','b','n','m',',','.','⌫'],
+  ['?','!','SPACE','↵']
+];
+KB.innerHTML = ROWS.map(r => '<div class="row">' + r.map(k =>
+  `<div class="k${k==='SPACE'?' w5':k==='↵'||k==='⌫'?'':''}" data-k="${k}">${k==='SPACE'?'space':k}</div>`).join('') + '</div>').join('');
+let keys = [];
+function layout() { keys = [...KB.querySelectorAll('.k')].map(el => ({el, k: el.dataset.k, r: el.getBoundingClientRect()})); }
+addEventListener('resize', () => requestAnimationFrame(layout));
+layout();
+const keyAt = (x, y) => keys.find(o => x >= o.r.left && x <= o.r.right && y >= o.r.top && y <= o.r.bottom);
+
+let text = '';
+const render = () => { OUT.textContent = text; OUT.scrollTop = 1e6; };
+function type(k) {
+  if (k === '⌫') text = text.slice(0, -1);
+  else if (k === 'SPACE') text += ' ';
+  else if (k === '↵') text += '\n';
+  else text += k;
+  render();
+}
+$('bs').onclick = () => type('⌫');
+$('clr').onclick = () => { text = ''; render(); };
+$('cp').onclick = async () => { try { await navigator.clipboard.writeText(text); $('cp').textContent = 'コピー済み'; setTimeout(() => $('cp').textContent = 'コピー', 1200); } catch { $('cp').textContent = '失敗'; } };
+$('gear').onclick = () => { $('set').classList.toggle('open'); };
+$('close').onclick = () => $('set').classList.remove('open');
+
+// ---------- feedback ----------
+let ac;
+function click() {
+  try {
+    ac ??= new AudioContext();
+    const o = ac.createOscillator(), v = ac.createGain();
+    o.frequency.value = 1400; v.gain.setValueAtTime(.15, ac.currentTime); v.gain.exponentialRampToValueAtTime(.001, ac.currentTime + .05);
+    o.connect(v).connect(ac.destination); o.start(); o.stop(ac.currentTime + .06);
+  } catch {}
+  try { navigator.vibrate?.(12); } catch {}
+}
+function press(key) {
+  if (!key) return;
+  type(key.k); click();
+  key.el.classList.add('hit'); setTimeout(() => key.el.classList.remove('hit'), 150);
+}
+
+// ---------- One Euro filter (smooth but low latency) ----------
+class OneEuro {
+  constructor(min = 1.2, beta = 0.02, dc = 1) { Object.assign(this, {min, beta, dc, x: null, dx: 0, t: 0}); }
+  a(c, dt) { const r = 2 * Math.PI * c * dt; return r / (r + 1); }
+  f(x, t) {
+    if (this.x === null) { this.x = x; this.t = t; return x; }
+    const dt = Math.max(1e-3, (t - this.t) / 1000); this.t = t;
+    const d = (x - this.x) / dt; this.dx += this.a(this.dc, dt) * (d - this.dx);
+    const c = this.min + this.beta * Math.abs(this.dx);
+    return this.x += this.a(c, dt) * (x - this.x);
+  }
+}
+
+// ---------- geometry ----------
+const FINGERS = {index:[5,6,7,8], middle:[9,10,11,12], ring:[13,14,15,16], pinky:[17,18,19,20]};
+const sub = (a, b) => [a.x - b.x, a.y - b.y, a.z - b.z];
+const ang = (u, w) => { const d = u[0]*w[0]+u[1]*w[1]+u[2]*w[2], n = Math.hypot(...u) * Math.hypot(...w); return Math.acos(Math.max(-1, Math.min(1, d / n))) * 180 / Math.PI; };
+// flexion of one finger in degrees from 3D world landmarks (camera-angle independent)
+function flex(W, [m, p, d, t]) { return ang(sub(W[p], W[m]), sub(W[d], W[p])) + ang(sub(W[d], W[p]), sub(W[t], W[d])); }
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+// map normalized landmark -> screen px, honoring object-fit:cover + mirror + reach gain
+function toScreen(p) {
+  const vw = V.videoWidth, vh = V.videoHeight, sw = innerWidth, sh = innerHeight;
+  const s = Math.max(sw / vw, sh / vh), dw = vw * s, dh = vh * s;
+  let x = mirror ? 1 - p.x : p.x, y = p.y;
+  let px = (sw - dw) / 2 + x * dw, py = (sh - dh) / 2 + y * dh;
+  const G = S.gain / 10, cx = sw / 2, cy = sh * 0.6;
+  return [cx + (px - cx) * G, cy + (py - cy) * G];
+}
+
+// ---------- per-finger tracker state ----------
+const T = new Map(); // key: hand+finger
+function tracker(id) {
+  if (!T.has(id)) T.set(id, {fx: new OneEuro(), fy: new OneEuro(), hist: [], base: null, down: false, downAt: 0, hoverKey: null, hoverSince: 0, last: 0, lastFlex: 0});
+  return T.get(id);
+}
+
+function step(res, now) {
+  g.clearRect(0, 0, C.width, C.height);
+  for (const o of keys) o.el.classList.remove('hov');
+  const seen = new Set();
+  const fingers = S.fing === '4' ? Object.keys(FINGERS) : ['index'];
+  let meterV = 0, meterT = 0;
+  (res.landmarks || []).forEach((L, h) => {
+    const W = res.worldLandmarks[h];
+    const hand = res.handedness?.[h]?.[0]?.categoryName || String(h);
+    drawHand(L);
+    for (const f of fingers) {
+      const id = hand + f; seen.add(id);
+      const st = tracker(id), J = FINGERS[f];
+      const tip = toScreen(L[J[3]]);
+      let x = st.fx.f(tip[0], now), y = st.fy.f(tip[1], now);
+      if (S.mode === 'pinch') { const m = toScreen({x:(L[4].x+L[8].x)/2, y:(L[4].y+L[8].y)/2}); x = st.fx.x = m[0]; y = st.fy.x = m[1]; }
+      st.hist.push([now, x, y]); while (st.hist.length && now - st.hist[0][0] > 400) st.hist.shift();
+      // position from ~120ms ago: the tap itself moves the fingertip, so aim with where it was
+      const aim = st.hist.find(e => now - e[0] <= 160) || st.hist[0];
+      const hk = keyAt(st.down ? aim[1] : x, st.down ? aim[2] : y);
+      if (hk) hk.el.classList.add('hov');
+
+      if (S.mode === 'tap') {
+        const fl = flex(W, J);
+        // baseline = relaxed level; follows slowly up, quickly down
+        st.base = st.base === null ? fl : fl < st.base ? st.base + (fl - st.base) * 0.5 : st.base + (fl - st.base) * 0.02;
+        const th = 52 - S.sens * 4; // degrees of extra bend that counts as a press (48..12)
+        const rate = (fl - st.lastFlex); st.lastFlex = fl;
+        if (!st.down && fl - st.base > th && now - st.last > 180) {
+          st.down = true; st.last = now; press(keyAt(aim[1], aim[2]));
+        } else if (st.down && fl - st.base < th * 0.45) st.down = false;
+        if (f === 'index') { meterV = Math.max(meterV, (fl - st.base) / (th * 2)); meterT = .5; }
+        void rate;
+      } else if (S.mode === 'pinch') {
+        const r = dist(W[4], W[8]) / dist(W[0], W[9]);
+        if (!st.down && r < 0.28 && now - st.last > 200) { st.down = true; st.last = now; press(keyAt(aim[1], aim[2])); }
+        else if (st.down && r > 0.45) st.down = false;
+        if (f === 'index') { meterV = Math.max(meterV, 1 - r / .9); meterT = 1 - .28 / .9; }
+      } else {
+        const k = keyAt(x, y);
+        if (k !== st.hoverKey) { st.hoverKey = k; st.hoverSince = now; }
+        const p = k ? (now - st.hoverSince) / 600 : 0;
+        if (k && p >= 1) { press(k); st.hoverSince = now + 400; }
+        meterV = Math.max(meterV, p); meterT = 1;
+        if (k && p > 0) ring(x, y, p);
+      }
+      cursor(x, y, st.down);
+    }
+  });
+  for (const id of T.keys()) if (!seen.has(id)) T.delete(id);
+  $('mb').style.width = Math.max(0, Math.min(1, meterV)) * 100 + '%';
+  $('ms').style.left = meterT * 100 + '%';
+}
+
+// ---------- drawing (canvas is in screen space, never mirrored) ----------
+function fit() { const d = devicePixelRatio || 1; C.width = innerWidth * d; C.height = innerHeight * d; g.setTransform(d, 0, 0, d, 0, 0); }
+addEventListener('resize', fit); fit();
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+function drawHand(L) {
+  const G = S.gain; S.gain = 10; const P = L.map(toScreen); S.gain = G; // skeleton drawn where the real hand is
+  g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 2; g.beginPath();
+  for (const [a, b] of BONES) { g.moveTo(...P[a]); g.lineTo(...P[b]); }
+  g.stroke();
+}
+function cursor(x, y, down) {
+  g.beginPath(); g.arc(x, y, down ? 16 : 12, 0, 7);
+  g.fillStyle = down ? '#ff7a1a' : 'rgba(79,179,232,.9)'; g.fill();
+  g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke();
+}
+function ring(x, y, p) { g.beginPath(); g.arc(x, y, 22, -Math.PI / 2, -Math.PI / 2 + p * 2 * Math.PI); g.strokeStyle = '#ff7a1a'; g.lineWidth = 4; g.stroke(); }
+
+// ---------- camera + model ----------
+let landmarker, running = false, mirror = true, stream;
+const msg = t => $('msg').textContent = t;
+async function startCam() {
+  stream?.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: S.cam, width: {ideal: 640}, height: {ideal: 480}, frameRate: {ideal: 60}}});
+  V.srcObject = stream; await V.play();
+  mirror = S.cam === 'user'; V.classList.toggle('mirror', mirror);
+  T.clear();
+}
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('このブラウザではカメラが使えません(https のページで開いてください)。');
+    msg('カメラを起動中…'); await startCam();
+    msg('手を見つけるAIを読み込み中…(初回は数秒)');
+    const {FilesetResolver, HandLandmarker} = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/vision_bundle.mjs');
+    const fs = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm');
+    const opts = d => ({baseOptions: {modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task', delegate: d},
+      runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: .5, minHandPresenceConfidence: .5, minTrackingConfidence: .5});
+    try { landmarker = await HandLandmarker.createFromOptions(fs, opts('GPU')); }
+    catch { landmarker = await HandLandmarker.createFromOptions(fs, opts('CPU')); }
+    $('start').remove(); running = true; layout(); loop();
+  } catch (e) { msg('うまく起動できませんでした: ' + (e.message || e)); $('go').disabled = false; }
+};
+
+// process every new camera frame as soon as it arrives
+let frames = 0, fpsT = performance.now(), lastVT = -1;
+function loop() {
+  const now = performance.now();
+  if (V.readyState >= 2 && V.currentTime !== lastVT) {
+    lastVT = V.currentTime;
+    try { step(landmarker.detectForVideo(V, now), now); } catch (e) { console.warn(e); }
+    frames++;
+  }
+  if (now - fpsT > 1000) { $('fps').textContent = Math.round(frames * 1000 / (now - fpsT)) + ' fps'; frames = 0; fpsT = now; }
+  if (V.requestVideoFrameCallback) V.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);
+}
+}
+</script>
+</body>
+</html>
