@@ -61,8 +61,8 @@ small{opacity:.75;font-size:13px}
   <div id="set">
     <label for="mode">押し方</label>
     <select id="mode">
-      <option value="tap">タップ(指をクッと曲げる)</option>
       <option value="pinch">つまむ(親指と人差し指をくっつける)</option>
+      <option value="tap">タップ(指をクッと曲げる)</option>
       <option value="dwell">止める(キーの上で0.6秒)</option>
     </select>
     <label for="fing">使う指</label>
@@ -80,8 +80,8 @@ small{opacity:.75;font-size:13px}
     <p>カメラに手を映して、画面のキーボードを空中で押す試作です。カメラ映像はスマホの中だけで処理され、どこにも送られません。</p>
     <ol>
       <li>スマホを立てかけて、手全体が映る距離(30〜50cm)にします。</li>
-      <li>人差し指の先の丸いカーソルを、押したいキーに合わせます。</li>
-      <li>指先を下に「クッ」と小さく曲げると入力されます。うまくいかないときは「設定」で押し方を「つまむ」か「止める」に。</li>
+      <li>親指と人差し指の間に出る丸いカーソルを、押したいキーに合わせます。</li>
+      <li>親指と人差し指をつまむ(くっつける)と、そのキーが入力されます。離してからまたつまむと次の文字です。「設定」で押し方を「タップ」や「止める」にも変えられます。</li>
     </ol>
     <p id="msg"></p>
     <button id="go">カメラを起動して始める</button>
@@ -95,9 +95,9 @@ const $ = id => document.getElementById(id);
 const V = $('v'), C = $('c'), g = C.getContext('2d'), KB = $('kb'), OUT = $('out');
 
 // ---------- settings ----------
-const S = {mode:'tap', fing:'1', sens:5, gain:14, kh:52, cam:'user'};
-try { Object.assign(S, JSON.parse(localStorage.getItem('airtype') || '{}')); } catch {}
-const save = () => { try { localStorage.setItem('airtype', JSON.stringify(S)); } catch {} };
+const S = {mode:'pinch', fing:'1', sens:5, gain:14, kh:52, cam:'user'};
+try { Object.assign(S, JSON.parse(localStorage.getItem('airtype2') || '{}')); } catch {}
+const save = () => { try { localStorage.setItem('airtype2', JSON.stringify(S)); } catch {} };
 for (const k of Object.keys(S)) {
   const el = $(k); el.value = S[k];
   el.addEventListener('input', () => { S[k] = el.type === 'range' ? +el.value : el.value; save(); apply(k); });
@@ -200,7 +200,7 @@ function step(res, now) {
   g.clearRect(0, 0, C.width, C.height);
   for (const o of keys) o.el.classList.remove('hov');
   const seen = new Set();
-  const fingers = S.fing === '4' ? Object.keys(FINGERS) : ['index'];
+  const fingers = S.fing === '4' && S.mode !== 'pinch' ? Object.keys(FINGERS) : ['index'];
   let meterV = 0, meterT = 0;
   (res.landmarks || []).forEach((L, h) => {
     const W = res.worldLandmarks[h];
