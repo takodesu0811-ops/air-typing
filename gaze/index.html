@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>視線アナライザー</title>
+<style>
+  :root {
+    --bg: #ecebe7; --card: #f8f7f4; --ink: #1d1d1b; --sub: #77756f; --line: #dcdad4;
+    --h: #3b6fd8; --v: #d9822b; --ray: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Hiragino Sans", "Yu Gothic UI", "Segoe UI", sans-serif; }
+  .app { display: grid; grid-template-columns: 1fr 340px; grid-template-rows: 1fr auto;
+    gap: 14px; padding: 14px; height: 100%; }
+  .card { background: var(--card); border-radius: 22px; box-shadow: 0 1px 3px rgba(0,0,0,.08); overflow: hidden; position: relative; }
+  .stage { display: flex; align-items: center; justify-content: center; background: #111; min-height: 0; }
+  .stage canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .side { display: grid; grid-template-rows: 1fr 1fr; gap: 14px; min-height: 0; }
+  .panel { padding: 16px 18px; display: flex; flex-direction: column; min-height: 0; }
+  .panel h2 { margin: 0 0 10px; font-size: 16px; font-weight: 650; display: flex; justify-content: space-between; align-items: center; }
+  .badge { font-size: 12px; font-weight: 500; color: var(--sub); background: #ebe9e4; border-radius: 99px; padding: 3px 9px; }
+  .panel canvas { flex: 1; width: 100%; min-height: 0; border-radius: 12px; display: block; }
+  .legend { display: flex; gap: 18px; font-size: 13px; color: var(--sub); margin-top: 8px; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+  .bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding: 12px 18px; }
+  .bar button { border: 0; background: none; cursor: pointer; color: var(--ink); padding: 6px; border-radius: 10px; font-size: 14px; }
+  .bar button:hover { background: #ebe9e4; }
+  .bar .play { width: 44px; height: 44px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 16px; }
+  .bar .play:hover { background: #333; }
+  .time { font-variant-numeric: tabular-nums; font-size: 15px; min-width: 56px; }
+  .strip { flex: 1; position: relative; height: 46px; border-radius: 10px; overflow: hidden; cursor: pointer; background: #ddd; touch-action: none; }
+  .strip canvas { width: 100%; height: 100%; display: block; }
+  .head { position: absolute; top: -3px; bottom: -3px; width: 6px; margin-left: -3px; background: #fff; border-radius: 4px; box-shadow: 0 0 0 1.5px var(--ink); pointer-events: none; }
+  .tools { display: flex; gap: 8px; align-items: center; }
+  .tools label, .tools button { font-size: 13px; background: #ebe9e4; border-radius: 99px; padding: 7px 13px; cursor: pointer; border: 0; color: var(--ink); }
+  .tools input[type=file] { display: none; }
+  .drop { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    color: #ddd; font-size: 15px; text-align: center; padding: 20px; }
+  .drop b { font-size: 20px; color: #fff; }
+  .drop.hidden { display: none; }
+  .status { position: absolute; left: 14px; top: 12px; font-size: 12px; color: #fff; background: rgba(0,0,0,.45); padding: 4px 10px; border-radius: 99px; }
+  .status:empty { display: none; }
+  @media (max-width: 820px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: 46vh auto auto; height: auto; }
+    .side { grid-template-rows: 200px 220px; }
+    .bar { flex-wrap: wrap; }
+    .strip { flex-basis: 100%; order: 9; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="card stage" id="stage">
+    <canvas id="view"></canvas>
+    <div class="drop" id="drop">
+      <b>動画をここにドロップ</b>
+      <div>または下の「動画を選ぶ」から。顔が映っている動画なら何でもOK<br>何人か映っているときは、見たい人の顔をクリック</div>
+      <div style="font-size:12px;opacity:.7">解析はこのブラウザの中だけで行われ、動画はどこにも送られません</div>
+    </div>
+    <div class="status" id="status"></div>
+  </div>
+  <div class="side">
+    <div class="card panel">
+      <h2>目のアップ <span class="badge" id="zoomBadge">2×</span></h2>
+      <canvas id="eye"></canvas>
+    </div>
+    <div class="card panel">
+      <h2>視線の向き</h2>
+      <canvas id="chart"></canvas>
+      <div class="legend"><span><i style="background:var(--h)"></i>左右</span><span><i style="background:var(--v)"></i>上下</span></div>
+    </div>
+  </div>
+  <div class="card bar">
+    <button id="back" title="1秒戻る">⏮</button>
+    <button id="play" class="play" title="再生/一時停止">▶</button>
+    <button id="fwd" title="1秒進む">⏭</button>
+    <span class="time" id="cur">0:00.0</span>
+    <div class="strip" id="strip"><canvas id="thumbs"></canvas><div class="head" id="head" style="left:0"></div></div>
+    <span class="time" id="rem">-0:00.0</span>
+    <div class="tools">
+      <label>動画を選ぶ<input type="file" id="file" accept="video/*"></label>
+      <button id="cam">カメラ</button>
+      <button id="scan" title="動画全体を先に解析して、グラフの先の部分も出す">全体を解析</button>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+// ---- MediaPipe の読み込み先 (?local=1 なら同じフォルダの vendor/ から) ----
+const LOCAL = new URLSearchParams(location.search).has('local');
+const MP = LOCAL ? './vendor' : 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0';
+const MODEL = LOCAL ? './face_landmarker.task'
+  : 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const { FilesetResolver, FaceLandmarker } = await import(MP + '/vision_bundle.mjs');
+
+const $ = id => document.getElementById(id);
+const view = $('view'), vctx = view.getContext('2d');
+const eyeC = $('eye'), ectx = eyeC.getContext('2d');
+const chart = $('chart'), cctx = chart.getContext('2d');
+const thumbs = $('thumbs'), tctx = thumbs.getContext('2d');
+const status = $('status');
+
+const video = document.createElement('video');
+video.playsInline = true; video.muted = false; video.loop = true; video.crossOrigin = 'anonymous';
+
+let landmarker = null, isCam = false, lastTs = 0;
+const samples = new Map();          // フレーム番号 -> {h, v}
+const FPS_KEY = 30;
+let current = null;                  // 今のフレームの解析結果
+let smooth = null;                   // なめらかにした視線
+
+status.textContent = '顔検出モデルを読み込み中…';
+const fileset = await FilesetResolver.forVisionTasks(MP + '/wasm');
+async function makeLandmarker(delegate) {
+  return FaceLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: MODEL, delegate },
+    runningMode: 'VIDEO', numFaces: 3,
+    outputFaceBlendshapes: true, outputFacialTransformationMatrixes: true,
+  });
+}
+try { landmarker = await makeLandmarker('GPU'); } catch { landmarker = await makeLandmarker('CPU'); }
+status.textContent = '';
+
+// ---- 視線の計算 ----
+// 右目(本人の右) 33/133 目じり・目頭, 黒目 468 / 左目 362/263, 黒目 473
+const EYES = [ { a: 33, b: 133, iris: 468, up: 159, lo: 145 }, { a: 362, b: 263, iris: 473, up: 386, lo: 374 } ];
+function analyze(face, bs, mat, W, H) {
+  const P = i => ({ x: face[i].x * W, y: face[i].y * H });
+  let hSum = 0; const eyes = [];
+  for (const e of EYES) {
+    let p1 = P(e.a), p2 = P(e.b); if (p2.x < p1.x) [p1, p2] = [p2, p1];
+    const c = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+    const w = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
+    const u = { x: (p2.x - p1.x) / w, y: (p2.y - p1.y) / w };
+    const ir = P(e.iris);
+    hSum += ((ir.x - c.x) * u.x + (ir.y - c.y) * u.y) / (w / 2);
+    eyes.push({ c, w, iris: ir, up: P(e.up), lo: P(e.lo) });
+  }
+  const irisH = hSum / 2;                                   // +: 画面の右を見ている
+  const b = {}; for (const c of bs) b[c.categoryName] = c.score;
+  const eyeV = ((b.eyeLookUpLeft - b.eyeLookDownLeft) + (b.eyeLookUpRight - b.eyeLookDownRight)) / 2; // +: 上
+  // 頭の向き: 回転行列の3列目(顔の正面方向)。カメラ座標は y が上向き
+  const m = mat.data;
+  const head = { x: m[8], y: -m[9] };
+  // 横顔では黒目の位置が当てにならないので弱める。上下は「下向き」に出やすいので少し補正
+  const irisW = 1 - Math.min(1, Math.abs(head.x)) * 0.6;
+  const dir = { x: head.x + irisH * 1.6 * irisW, y: head.y - (eyeV + 0.3) * 0.6 };
+  let x0 = 1, x1 = 0; for (const q of face) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); }
+  return { eyes, dir, head, irisH, eyeV, faceW: (x1 - x0) * W };
+}
+
+function step(face, bs, mat, W, H, t) {
+  const r = analyze(face, bs, mat, W, H);
+  const k = 0.45;
+  smooth = smooth ? { x: smooth.x + (r.dir.x - smooth.x) * k, y: smooth.y + (r.dir.y - smooth.y) * k } : { ...r.dir };
+  r.dir = { ...smooth };
+  if (!isCam) samples.set(Math.round(t * FPS_KEY), { h: clamp(r.dir.x), v: clamp(-r.dir.y) });
+  return r;
+}
+const clamp = x => Math.max(-1, Math.min(1, x));
+
+function detect() {
+  if (!video.videoWidth) return;
+  const now = performance.now(); lastTs = Math.max(now, lastTs + 1);
+  const res = landmarker.detectForVideo(video, lastTs);
+  const W = video.videoWidth, H = video.videoHeight;
+  const faces = res.faceLandmarks.map((f, i) => ({ f, i, size: span(f), c: center(f) }));
+  // クリックで選んだ顔を追いかける。選んでいなければ一番大きい顔
+  if (focus) faces.sort((a, b) => dist(a.c, focus) - dist(b.c, focus));
+  else faces.sort((a, b) => b.size - a.size);
+  if (faces.length && (!focus || dist(faces[0].c, focus) < 0.25)) focus = focus ? faces[0].c : null;
+  current = faces.map((o, n) => n === 0
+    ? step(o.f, res.faceBlendshapes[o.i].categories, res.facialTransformationMatrixes[o.i], W, H, video.currentTime)
+    : analyze(o.f, res.faceBlendshapes[o.i].categories, res.facialTransformationMatrixes[o.i], W, H));
+  if (!faces.length) smooth = null;
+}
+let focus = null;
+const center = f => ({ x: (f[33].x + f[263].x) / 2, y: (f[33].y + f[263].y) / 2 });
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+view.addEventListener('click', e => {
+  const r = view.getBoundingClientRect(), W = video.videoWidth, H = video.videoHeight; if (!W) return;
+  const s = Math.min(r.width / W, r.height / H), ox = (r.width - W * s) / 2, oy = (r.height - H * s) / 2;
+  let x = (e.clientX - r.left - ox) / s / W; const y = (e.clientY - r.top - oy) / s / H;
+  if (isCam) x = 1 - x;
+  focus = { x, y }; smooth = null; detect(); frame();
+});
+const span = f => { let a = 1, b = 0; for (const p of f) { a = Math.min(a, p.x); b = Math.max(b, p.x); } return b - a; };
+
+// ---- 描画 ----
+function fit(c) {
+  const r = c.getBoundingClientRect(), d = devicePixelRatio || 1;
+  const w = Math.round(r.width * d), h = Math.round(r.height * d);
+  if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+  return d;
+}
+
+function drawRay(ctx, r, W, main) {
+  const L = Math.min(W * 0.42, W * 0.08 + Math.hypot(r.dir.x, r.dir.y) * W * 0.55);
+  const n = Math.hypot(r.dir.x, r.dir.y) || 1;
+  const mid = { x: (r.eyes[0].c.x + r.eyes[1].c.x) / 2, y: (r.eyes[0].c.y + r.eyes[1].c.y) / 2 };
+  const tgt = { x: mid.x + r.dir.x / n * L, y: mid.y + r.dir.y / n * L };
+  const lw = Math.max(2, W / 450);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = main ? 'rgba(255,255,255,.95)' : 'rgba(255,255,255,.55)';
+  ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = lw * 2;
+  ctx.lineWidth = lw;
+  ctx.beginPath();
+  for (const e of r.eyes) { ctx.moveTo(e.iris.x, e.iris.y); ctx.lineTo(tgt.x, tgt.y); }
+  ctx.stroke();
+  // 目盛り
+  const ux = (tgt.x - mid.x) / L, uy = (tgt.y - mid.y) / L, tk = lw * 4;
+  ctx.beginPath();
+  for (const f of [0.4, 0.7]) {
+    const px = mid.x + ux * L * f, py = mid.y + uy * L * f;
+    ctx.moveTo(px - uy * tk, py + ux * tk); ctx.lineTo(px + uy * tk, py - ux * tk);
+  }
+  ctx.stroke();
+  for (const e of r.eyes) { ctx.beginPath(); ctx.arc(e.iris.x, e.iris.y, lw * 2.2, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); }
+  if (main) { // ねらいのマーク
+    ctx.beginPath(); ctx.arc(tgt.x, tgt.y, lw * 9, 0, 7); ctx.lineWidth = lw; ctx.stroke();
+    ctx.beginPath(); ctx.arc(tgt.x, tgt.y, lw * 5, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.arc(tgt.x, tgt.y, lw * 1.6, 0, 7); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawView() {
+  const W = video.videoWidth, H = video.videoHeight;
+  if (!W) return;
+  if (view.width !== W || view.height !== H) { view.width = W; view.height = H; }
+  vctx.save();
+  if (isCam) { vctx.translate(W, 0); vctx.scale(-1, 1); }
+  vctx.drawImage(video, 0, 0, W, H);
+  if (current) current.forEach((r, i) => drawRay(vctx, r, W, i === 0));
+  vctx.restore();
+}
+
+function drawEye() {
+  const d = fit(eyeC), cw = eyeC.width, ch = eyeC.height;
+  ectx.fillStyle = '#ddd'; ectx.fillRect(0, 0, cw, ch);
+  const r = current && current[0];
+  if (!r) { ectx.fillStyle = '#888'; ectx.font = `${13 * d}px sans-serif`; ectx.textAlign = 'center';
+    ectx.fillText(video.videoWidth ? '顔が見つかりません' : '動画を読み込んでください', cw / 2, ch / 2); return; }
+  const mid = { x: (r.eyes[0].c.x + r.eyes[1].c.x) / 2, y: (r.eyes[0].c.y + r.eyes[1].c.y) / 2 };
+  const span = Math.hypot(r.eyes[1].c.x - r.eyes[0].c.x, r.eyes[1].c.y - r.eyes[0].c.y) * 2.6;
+  const sw = Math.max(span, r.faceW * 0.9, 40), sh = sw * ch / cw;
+  const sx = mid.x - sw / 2, sy = mid.y - sh * 0.45;
+  const zoom = cw / sw / (view.getBoundingClientRect().width * d / video.videoWidth);
+  $('zoomBadge').textContent = (zoom >= 10 ? Math.round(zoom) : zoom.toFixed(1)) + '×';
+  ectx.save();
+  if (isCam) { ectx.translate(cw, 0); ectx.scale(-1, 1); }
+  ectx.drawImage(video, sx, sy, sw, sh, 0, 0, cw, ch);
+  const s = cw / sw, T = 7 * d;
+  ectx.fillStyle = '#fff'; ectx.strokeStyle = 'rgba(0,0,0,.6)'; ectx.lineWidth = 1.2 * d;
+  for (const e of r.eyes) {
+    const x = (e.iris.x - sx) * s, yu = (e.up.y - sy) * s - T * 1.6, yl = (e.lo.y - sy) * s + T * 1.6;
+    tri(ectx, x, yu, T, 1); tri(ectx, x, yl, T, -1);
+  }
+  ectx.restore();
+}
+function tri(ctx, x, y, t, dir) { // dir=1 下向き / -1 上向き
+  ctx.beginPath(); ctx.moveTo(x - t, y - dir * t * 0.6); ctx.lineTo(x + t, y - dir * t * 0.6); ctx.lineTo(x, y + dir * t * 0.8);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+}
+
+function drawChart() {
+  const d = fit(chart), W = chart.width, H = chart.height;
+  cctx.clearRect(0, 0, W, H);
+  cctx.strokeStyle = '#e4e2dc'; cctx.lineWidth = 1 * d;
+  for (let i = 0; i <= 4; i++) { const y = H * i / 4; cctx.beginPath(); cctx.moveTo(0, y); cctx.lineTo(W, y); cctx.stroke(); }
+  for (let i = 0; i <= 6; i++) { const x = W * i / 6; cctx.beginPath(); cctx.moveTo(x, 0); cctx.lineTo(x, H); cctx.stroke(); }
+  const t = video.currentTime, win = 3;                 // 前後3秒を表示
+  const X = s => (s - (t - win)) / (2 * win) * W, Y = v => H / 2 - v * H * 0.42;
+  const f0 = Math.floor((t - win) * FPS_KEY), f1 = Math.ceil((t + win) * FPS_KEY), fc = Math.round(t * FPS_KEY);
+  for (const [key, col] of [['h', '#3b6fd8'], ['v', '#d9822b']]) {
+    for (const past of [true, false]) {
+      cctx.strokeStyle = col; cctx.globalAlpha = past ? 1 : 0.35; cctx.lineWidth = (past ? 2.6 : 2) * d; cctx.lineJoin = 'round';
+      cctx.beginPath(); let last = -99;
+      const a = past ? f0 : fc, b = past ? fc : f1;
+      for (let f = a; f <= b; f++) {
+        const s = samples.get(f); if (!s) continue;
+        const x = X(f / FPS_KEY), y = Y(s[key]);
+        f - last <= 8 ? cctx.lineTo(x, y) : cctx.moveTo(x, y); last = f;   // 0.25秒以内のすき間はつなぐ
+      }
+      cctx.stroke();
+    }
+  }
+  cctx.globalAlpha = 1;
+  cctx.strokeStyle = '#8b8984'; cctx.lineWidth = 1.2 * d;
+  cctx.beginPath(); cctx.moveTo(W / 2, 0); cctx.lineTo(W / 2, H); cctx.stroke();
+  const s = isCam ? (current && current[0] ? { h: clamp(current[0].dir.x), v: clamp(-current[0].dir.y) } : null) : nearest(fc);
+  if (s) for (const [key, col] of [['h', '#3b6fd8'], ['v', '#d9822b']]) {
+    cctx.beginPath(); cctx.arc(W / 2, Y(s[key]), 5 * d, 0, 7); cctx.fillStyle = col; cctx.fill();
+    cctx.lineWidth = 2 * d; cctx.strokeStyle = '#fff'; cctx.stroke();
+  }
+  if (isCam) { // カメラはグラフを時間で流す
+    camHist.push(s); if (camHist.length > 180) camHist.shift();
+  }
+}
+const camHist = [];
+function nearest(f) { for (let k = 0; k < 4; k++) { const s = samples.get(f - k); if (s) return s; } return null; }
+
+function drawBar() {
+  const dur = video.duration || 0, t = video.currentTime;
+  $('cur').textContent = fmt(t); $('rem').textContent = '-' + fmt(Math.max(0, dur - t));
+  $('head').style.left = (dur && isFinite(dur) ? t / dur * 100 : 0) + '%';
+  $('play').textContent = video.paused ? '▶' : '❚❚';
+}
+const fmt = s => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+
+function frame() {
+  drawView(); drawEye(); drawChart(); drawBar();
+}
+
+// 動画の新しいフレームごとに解析
+function onVideoFrame() {
+  if (!scanning) { detect(); frame(); }
+  video.requestVideoFrameCallback(onVideoFrame);
+}
+if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) video.requestVideoFrameCallback(onVideoFrame);
+else (function loop() { if (!scanning && !video.paused) { detect(); frame(); } requestAnimationFrame(loop); })();
+video.addEventListener('seeked', () => { if (!scanning) { smooth = null; detect(); frame(); } });
+let thumbSrc = null, rt = 0;
+addEventListener('resize', () => { frame(); clearTimeout(rt); if (thumbSrc) rt = setTimeout(() => makeThumbs(thumbSrc), 400); });
+
+// ---- 読み込み ----
+function loadSrc(src) {
+  stopCam(); samples.clear(); smooth = null; current = null; focus = null;
+  video.srcObject = null; video.src = src; video.load();
+  video.addEventListener('loadeddata', async () => {
+    $('drop').classList.add('hidden');
+    await makeThumbs(src);
+    video.play().catch(() => {});
+  }, { once: true });
+}
+$('file').addEventListener('change', e => { const f = e.target.files[0]; if (f) loadSrc(URL.createObjectURL(f)); });
+const stage = $('stage');
+stage.addEventListener('dragover', e => e.preventDefault());
+stage.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f && f.type.startsWith('video')) loadSrc(URL.createObjectURL(f)); });
+
+let camStream = null;
+async function startCam() {
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 1280, height: 720 }, audio: false });
+  } catch (e) { status.textContent = 'カメラを使えませんでした: ' + e.message; return; }
+  samples.clear(); smooth = null; isCam = true; thumbSrc = null; video.removeAttribute('src'); video.srcObject = camStream; video.muted = true;
+  tctx.clearRect(0, 0, thumbs.width, thumbs.height);
+  $('drop').classList.add('hidden'); $('cam').textContent = 'カメラ停止';
+  await video.play();
+}
+function stopCam() {
+  if (!camStream) return;
+  camStream.getTracks().forEach(t => t.stop()); camStream = null; isCam = false; video.muted = false; $('cam').textContent = 'カメラ';
+}
+$('cam').addEventListener('click', () => camStream ? (stopCam(), video.srcObject = null, $('drop').classList.remove('hidden')) : startCam());
+
+// ---- 操作 ----
+$('play').addEventListener('click', () => video.paused ? video.play() : video.pause());
+$('back').addEventListener('click', () => video.currentTime = Math.max(0, video.currentTime - 1));
+$('fwd').addEventListener('click', () => video.currentTime = Math.min(video.duration, video.currentTime + 1));
+addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); $('play').click(); }
+  if (e.code === 'ArrowLeft') video.currentTime -= 1 / 30;
+  if (e.code === 'ArrowRight') video.currentTime += 1 / 30;
+});
+const strip = $('strip');
+function seekAt(e) { const r = strip.getBoundingClientRect(); video.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * video.duration; }
+strip.addEventListener('pointerdown', e => { strip.setPointerCapture(e.pointerId); seekAt(e); });
+strip.addEventListener('pointermove', e => { if (e.buttons) seekAt(e); });
+
+// サムネイルの帯
+async function makeThumbs(src) {
+  thumbSrc = src;
+  const d = fit(thumbs), W = thumbs.width, H = thumbs.height;
+  const v2 = document.createElement('video'); v2.muted = true; v2.src = src;
+  await new Promise(r => v2.addEventListener('loadeddata', r, { once: true }));
+  const n = Math.max(1, Math.round(W / (H * v2.videoWidth / v2.videoHeight))), tw = W / n;
+  const sh = v2.videoHeight, sw = Math.min(v2.videoWidth, sh * tw / H), sx = (v2.videoWidth - sw) / 2;
+  for (let i = 0; i < n; i++) {
+    v2.currentTime = (i + 0.5) / n * v2.duration;
+    await new Promise(r => v2.addEventListener('seeked', r, { once: true }));
+    tctx.drawImage(v2, sx, 0, sw, sh, i * tw, 0, tw + 1, H);
+  }
+}
+
+// 全体を先に解析
+let scanning = false;
+$('scan').addEventListener('click', async () => {
+  if (isCam || !video.duration || scanning) return;
+  scanning = true; const was = !video.paused, t0 = video.currentTime; video.pause();
+  const N = Math.ceil(video.duration * 15);
+  for (let i = 0; i <= N; i++) {
+    video.currentTime = Math.min(video.duration - 0.01, i / 15);
+    await new Promise(r => video.addEventListener('seeked', r, { once: true }));
+    detect(); frame();
+    status.textContent = `全体を解析中… ${Math.round(i / N * 100)}%`;
+  }
+  status.textContent = ''; scanning = false; smooth = null;
+  video.currentTime = t0; if (was) video.play();
+});
+
+// テスト用: ?src=動画のURL
+window.__setFocus = f => { focus = f; smooth = null; detect(); frame(); };
+const qs = new URLSearchParams(location.search).get('src');
+if (qs) loadSrc(qs);
+window.__gaze = { video, samples, get current() { return current; }, frame, detect };
+</script>
+</body>
+</html>
